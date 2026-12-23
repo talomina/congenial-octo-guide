@@ -117,6 +117,28 @@
         box-shadow: 0 2px 8px rgba(14, 122, 95, .35);
     }
     footer { margin-top: 16px; text-align: center; color: var(--muted); font-size: .8rem; line-height: 1.7; }
+
+    /* クリスマス週間（12/23〜12/27のみ、JSで付与） */
+    body.christmas {
+        --accent: #b91c2e;
+        --accent-soft: #fdecec;
+        --page: #f7f0e8;
+        --next-bg: #14532d;
+    }
+    @media (prefers-color-scheme: dark) {
+        body.christmas {
+            --accent: #e05260;
+            --accent-soft: #3a1d22;
+            --page: #141210;
+            --next-bg: #123524;
+        }
+    }
+    body.christmas header.hero {
+        background: linear-gradient(135deg, #7f1d1d 0%, #b91c2e 45%, #14532d 100%);
+    }
+    body.christmas .hero .kicker::after { content: " 🎄"; }
+    body.christmas .next-count { color: #fbbf24; }
+    body.christmas .min.next { box-shadow: 0 2px 8px rgba(185, 28, 46, .4); }
 </style>
 </head>
 <body>
@@ -269,6 +291,9 @@ function dayLabel(daysLater) {
 
 function render() {
     const now = tokyoTime();
+    // クリスマス週間（12/23〜12/27）はクリスマスカラー
+    document.body.classList.toggle("christmas",
+        now.month === 12 && now.date >= 23 && now.date <= 27);
     const nowMin = now.hours * 60 + now.minutes;
     const st = STATIONS[currentStation];
 
