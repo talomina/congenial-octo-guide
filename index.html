@@ -139,6 +139,39 @@
     body.christmas .hero .kicker::after { content: " 🎄"; }
     body.christmas .next-count { color: #fbbf24; }
     body.christmas .min.next { box-shadow: 0 2px 8px rgba(185, 28, 46, .4); }
+
+    /* 停留所タップゲーム */
+    .game { margin-top: 22px; }
+    .game h3 { font-size: 1rem; font-weight: 800; margin: 0 2px 8px; }
+    .game .card { padding: 14px; }
+    .game p { margin: 0 0 10px; font-size: .88rem; color: var(--muted); line-height: 1.6; }
+    .track {
+        position: relative; height: 64px; border-radius: 12px; overflow: hidden;
+        background: linear-gradient(180deg, var(--accent-soft) 0 62%, #9aa8a1 62% 100%);
+        border: 1px solid var(--line);
+    }
+    .stop-zone {
+        position: absolute; top: 0; bottom: 0; width: 14%;
+        background: rgba(255, 209, 102, .45);
+        border-left: 2px dashed #d97706; border-right: 2px dashed #d97706;
+    }
+    .stop-zone::after {
+        content: "停留所"; position: absolute; top: 4px; left: 50%;
+        transform: translateX(-50%); font-size: .68rem; font-weight: 800; color: #92400e;
+        white-space: nowrap;
+    }
+    .bus {
+        position: absolute; bottom: 8px; left: 0; font-size: 34px; line-height: 1;
+        transform: scaleX(-1); will-change: left;
+    }
+    .game-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+    .game button {
+        border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 800;
+        padding: 10px 22px; border-radius: 999px; cursor: pointer; font-size: 1rem;
+    }
+    .game button:disabled { opacity: .45; cursor: default; }
+    .game .result { font-weight: 800; font-size: .95rem; }
+    .game .score { color: var(--muted); font-size: .85rem; margin-left: auto; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -165,6 +198,22 @@
     </section>
 
     <div id="tables"></div>
+
+    <section class="game" aria-label="停留所タップゲーム">
+        <h3>🚌 停留所タップゲーム</h3>
+        <div class="card">
+            <p>走ってくるバスを、停留所ゾーンの中で止めよう。「止める！」を押すタイミングが勝負。ゾーンの真ん中で止めると高得点！</p>
+            <div class="track" id="game-track">
+                <div class="stop-zone" id="game-zone"></div>
+                <div class="bus" id="game-bus">🚌</div>
+            </div>
+            <div class="game-row">
+                <button id="game-btn" onclick="gameTap()">スタート</button>
+                <span class="result" id="game-result"></span>
+                <span class="score" id="game-score"></span>
+            </div>
+        </div>
+    </section>
 
     <footer>
         時刻は発車時刻です。道路事情により遅れる場合があります。<br>
@@ -357,6 +406,63 @@ function switchStation(key) {
 
 render();
 setInterval(render, 20000);
+
+// 停留所タップゲーム
+let gameState = "idle"; // idle | running
+let gameRaf = null, gameStart = 0, gameSpeed = 0, gameZoneCenter = 0;
+let gamePlays = 0, gameTotal = 0, gameBest = 0;
+const GAME_ZONE_HALF = 7; // ゾーン半幅（%）
+
+function gamePlace(percent) {
+    document.getElementById("game-bus").style.left =
+        "calc(" + percent + "% - 20px)";
+}
+function gameTap() {
+    const btn = document.getElementById("game-btn");
+    const result = document.getElementById("game-result");
+    if (gameState === "idle") {
+        gameState = "running";
+        gameZoneCenter = 55 + Math.random() * 35; // 55〜90%
+        gameSpeed = 55 + Math.random() * 45;      // %/秒
+        const zone = document.getElementById("game-zone");
+        zone.style.left = (gameZoneCenter - GAME_ZONE_HALF) + "%";
+        result.textContent = "";
+        btn.textContent = "止める！";
+        gameStart = performance.now();
+        const step = (t) => {
+            if (gameState !== "running") return;
+            const pos = (t - gameStart) / 1000 * gameSpeed;
+            if (pos >= 105) { gameFinish(pos); return; }
+            gamePlace(pos);
+            gameRaf = requestAnimationFrame(step);
+        };
+        gameRaf = requestAnimationFrame(step);
+    } else {
+        const pos = (performance.now() - gameStart) / 1000 * gameSpeed;
+        gameFinish(pos);
+    }
+}
+function gameFinish(pos) {
+    gameState = "idle";
+    cancelAnimationFrame(gameRaf);
+    gamePlace(Math.min(pos, 100));
+    const diff = Math.abs(pos - gameZoneCenter);
+    let score, msg;
+    if (pos > 100) { score = 0; msg = "通り過ぎちゃった…"; }
+    else if (diff <= 1.5) { score = 100; msg = "🎯 ど真ん中！完璧な停車！"; }
+    else if (diff <= GAME_ZONE_HALF) {
+        score = Math.round(100 - diff / GAME_ZONE_HALF * 50);
+        msg = "👍 停留所に止まった！";
+    } else if (pos < gameZoneCenter) { score = Math.max(0, Math.round(50 - diff * 2)); msg = "手前で止まっちゃった"; }
+    else { score = Math.max(0, Math.round(50 - diff * 2)); msg = "行き過ぎた…"; }
+    gamePlays++; gameTotal += score; gameBest = Math.max(gameBest, score);
+    document.getElementById("game-result").textContent = msg + " " + score + "点";
+    document.getElementById("game-score").textContent =
+        gamePlays + "回プレイ / 最高 " + gameBest + "点 / 平均 " + Math.round(gameTotal / gamePlays) + "点";
+    document.getElementById("game-btn").textContent = "もう一度";
+}
+gamePlace(2);
+document.getElementById("game-zone").style.left = "68%";
 </script>
 </body>
 </html>
