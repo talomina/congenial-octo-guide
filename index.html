@@ -146,7 +146,7 @@
 
     <footer>
         時刻は発車時刻です。道路事情により遅れる場合があります。<br>
-        運行のない時間帯は掲載していません。
+        平日のみ運行（土日祝運休）。運行のない時間帯は掲載していません。
     </footer>
 </div>
 
@@ -179,22 +179,92 @@ function pad(n) { return String(n).padStart(2, "0"); }
 // 閲覧者のタイムゾーンに依らず、日本時間で判定する
 function tokyoTime() {
     const parts = new Intl.DateTimeFormat("en-US", {
-        timeZone: "Asia/Tokyo", hour: "numeric", minute: "numeric", hourCycle: "h23"
+        timeZone: "Asia/Tokyo", year: "numeric", month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23"
     }).formatToParts(new Date());
-    let h = 0, m = 0;
+    let h = 0, m = 0, weekday = "", year = 0, month = 0, date = 0;
+    const weekdays = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
     parts.forEach(p => {
         if (p.type === "hour") h = parseInt(p.value, 10) % 24;
         if (p.type === "minute") m = parseInt(p.value, 10);
+        if (p.type === "weekday") weekday = p.value;
+        if (p.type === "year") year = parseInt(p.value, 10);
+        if (p.type === "month") month = parseInt(p.value, 10);
+        if (p.type === "day") date = parseInt(p.value, 10);
     });
-    return { hours: h, minutes: m };
+    return { hours: h, minutes: m, day: weekdays[weekday], year: year, month: month, date: date };
 }
 
-function nextDeparture(dirObj, nowMin) {
+
+// 日本の祝日判定（振替休日・国民の休日を含む）
+function nthMonday(year, month, n) {
+    const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    return 1 + ((8 - first) % 7) + (n - 1) * 7;
+}
+function equinoxDay(year, spring) {
+    const base = spring ? 20.8431 : 23.2488;
+    return Math.floor(base + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+}
+function isNationalHoliday(year, month, date) {
+    const fixed = {"1-1":1,"2-11":1,"2-23":1,"4-29":1,"5-3":1,"5-4":1,"5-5":1,"8-11":1,"11-3":1,"11-23":1};
+    if (fixed[month + "-" + date]) return true;
+    if (month === 1 && date === nthMonday(year, 1, 2)) return true;
+    if (month === 7 && date === nthMonday(year, 7, 3)) return true;
+    if (month === 9 && date === nthMonday(year, 9, 3)) return true;
+    if (month === 10 && date === nthMonday(year, 10, 2)) return true;
+    if (month === 3 && date === equinoxDay(year, true)) return true;
+    if (month === 9 && date === equinoxDay(year, false)) return true;
+    return false;
+}
+function isHoliday(year, month, date) {
+    if (isNationalHoliday(year, month, date)) return true;
+    const dt = new Date(Date.UTC(year, month - 1, date));
+    const dow = dt.getUTCDay();
+    // 振替休日：日曜の祝日の翌平日（連続する祝日はその次）
+    if (dow >= 1 && dow <= 5) {
+        let prev = new Date(dt.getTime() - 86400000);
+        while (isNationalHoliday(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate())) {
+            if (prev.getUTCDay() === 0) return true;
+            prev = new Date(prev.getTime() - 86400000);
+        }
+    }
+    // 国民の休日：祝日に挟まれた平日
+    if (dow >= 1 && dow <= 5) {
+        const prev = new Date(dt.getTime() - 86400000);
+        const next = new Date(dt.getTime() + 86400000);
+        if (isNationalHoliday(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate()) &&
+            isNationalHoliday(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate())) return true;
+    }
+    return false;
+}
+function isServiceDay(year, month, date) {
+    const dow = new Date(Date.UTC(year, month - 1, date)).getUTCDay();
+    return dow >= 1 && dow <= 5 && !isHoliday(year, month, date);
+}
+function addDays(year, month, date, n) {
+    const dt = new Date(Date.UTC(year, month - 1, date + n));
+    return { year: dt.getUTCFullYear(), month: dt.getUTCMonth() + 1, date: dt.getUTCDate() };
+}
+
+function nextDeparture(dirObj, nowMin, now) {
     const times = [];
     dirObj.rows.forEach(([h, ms]) => ms.forEach(m => times.push(h * 60 + m)));
     times.sort((a, b) => a - b);
-    for (const t of times) if (t > nowMin) return { at: t, tomorrow: false };
-    return { at: times[0], tomorrow: true };
+    if (isServiceDay(now.year, now.month, now.date)) {
+        for (const t of times) if (t > nowMin) return { at: t, daysLater: 0 };
+    }
+    // 土日祝運休：次の運行日の始発まで
+    let daysLater = 1;
+    while (true) {
+        const d = addDays(now.year, now.month, now.date, daysLater);
+        if (isServiceDay(d.year, d.month, d.date)) break;
+        daysLater++;
+    }
+    return { at: times[0], daysLater: daysLater };
+}
+function dayLabel(daysLater) {
+    if (daysLater === 1) return "明日";
+    if (daysLater === 2) return "明後日";
+    return daysLater + "日後";
 }
 
 function render() {
@@ -209,15 +279,15 @@ function render() {
     const nb = document.getElementById("next-body");
     nb.innerHTML = "";
     st.dirs.forEach(d => {
-        const nx = nextDeparture(d, nowMin);
+        const nx = nextDeparture(d, nowMin, now);
         const row = document.createElement("div");
         row.className = "next-row";
-        const wait = nx.tomorrow ? (nx.at + 1440 - nowMin) : (nx.at - nowMin);
+        const wait = nx.at + nx.daysLater * 1440 - nowMin;
         row.innerHTML =
             '<span class="next-station">' + d.short + '</span>' +
-            '<span class="next-time">' + (nx.tomorrow ? '<small>明日</small>' : '') +
+            '<span class="next-time">' + (nx.daysLater ? '<small>' + dayLabel(nx.daysLater) + '</small>' : '') +
             Math.floor(nx.at / 60) + ':' + pad(nx.at % 60) + '</span>' +
-            '<span class="next-count">' + (nx.tomorrow ? '本日は終了' : 'あと ' + wait + ' 分') + '</span>';
+            '<span class="next-count">' + (nx.daysLater ? (!isServiceDay(now.year, now.month, now.date) ? '土日祝運休' : '本日は終了') : 'あと ' + wait + ' 分') + '</span>';
         nb.appendChild(row);
     });
 
@@ -225,8 +295,8 @@ function render() {
     const host = document.getElementById("tables");
     host.innerHTML = "";
     st.dirs.forEach(d => {
-        const nx = nextDeparture(d, nowMin);
-        const nextAt = nx.tomorrow ? -1 : nx.at;
+        const nx = nextDeparture(d, nowMin, now);
+        const nextAt = nx.daysLater ? -1 : nx.at;
         const title = document.createElement("h3");
         title.className = "dir-title";
         title.textContent = d.label;
@@ -240,10 +310,10 @@ function render() {
                 const t = h * 60 + m;
                 let cls = "min";
                 if (t === nextAt) cls += " next";
-                else if (t <= nowMin) cls += " past";
+                else if (isServiceDay(now.year, now.month, now.date) && t <= nowMin) cls += " past";
                 return '<span class="' + cls + '">' + pad(m) + '</span>';
             }).join("");
-            rowsHtml += '<tr' + (h === now.hours ? ' class="now"' : '') + '>' +
+            rowsHtml += '<tr' + (isServiceDay(now.year, now.month, now.date) && h === now.hours ? ' class="now"' : '') + '>' +
                 '<td class="hour">' + h + '<small> 時</small></td>' +
                 '<td><div class="mins">' + chips + '</div></td></tr>';
         });
